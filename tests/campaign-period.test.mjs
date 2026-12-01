@@ -21,7 +21,7 @@ test('callable valida o mês no servidor antes de criar qualquer conquista',asyn
  class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
  class FixedDate extends Date{constructor(...args){super(...(args.length?args:['2026-11-17T15:00:00Z']));}}
  const db={doc:()=>({get:async()=>({exists:true,data:()=>({role:'promoter',active:true,supervisorId:'supervisor',name:'Loja'})})}),collection:()=>({doc:()=>({id:'new-conquest',create:async data=>writes.push(data)})})};
- const modules={'firebase-functions/v2/https':{onCall:(_options,handler)=>handler,HttpsError},'firebase-admin/auth':{getAuth:()=>({})},'firebase-admin/firestore':{getFirestore:()=>db,FieldValue:{serverTimestamp:()=> 'server-time'},Timestamp:{}},'firebase-admin/storage':{getStorage:()=>({bucket:()=>({})})},'./route-deletion':{},'./route-query':{},'./campaign-period':core};
+ const modules={'firebase-functions/v2/https':{onCall:(_options,handler)=>handler,HttpsError},'firebase-admin/auth':{getAuth:()=>({})},'firebase-admin/firestore':{getFirestore:()=>db,FieldValue:{serverTimestamp:()=> 'server-time'},Timestamp:{}},'firebase-admin/storage':{getStorage:()=>({bucket:()=>({})})},'./winner-selection':{},'./route-deletion':{},'./route-query':{},'./campaign-period':core};
  vm.runInNewContext(fs.readFileSync(new URL('../functions/campaign.js',import.meta.url),'utf8'),{module,require:name=>modules[name],Date:FixedDate});
  for(const month of ['2026-09','2026-10','2026-12'])await assert.rejects(module.exports.createConquest({auth:{uid:'p'},data:{month,clientCode:'1',title:'Teste'}}),/mês vigente/);
  assert.equal(writes.length,0);
