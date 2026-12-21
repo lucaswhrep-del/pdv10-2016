@@ -87,3 +87,53 @@ export function prepareRouteImport(report,choices,users,routes,imports){
   seen.add(c.owner);selected.push({owner:c.owner,sourceId:p.sourceId,month:report.month,date:report.date,team:report.team,valid:p.valid,planned:p.planned});
  });if(!selected.length)throw new Error('Inclua ao menos um promotor válido.');return {selected,excluded};
 }
+
+const routeBatchLimit=20,routeRowsPerWrite=100;
+export async function prepareRouteBatch(files,{readRoutes,resolveRoute,current=()=>true,onProgress=()=>{}}){
+ if(!files.length||files.length>routeBatchLimit)throw new Error(`Selecione de 1 a ${routeBatchLimit} PDFs por vez.`);
+ const result=[],seen=new Set(),links=new Map();
+ const resolve=id=>{if(!links.has(id))links.set(id,Promise.resolve().then(()=>current()?resolveRoute(id):null).catch(error=>{links.delete(id);throw error;}));return links.get(id);};
+ for(const file of files){
+  if(!current())break;
+  const entry={name:file.name,state:'error',rows:[],saved:0};
+  result.push(entry);onProgress(result.length,files.length);
+  try{
+   const report=await readRoutes(file);
+   if(!current())break;
+   Object.assign(entry,{date:report.date,team:report.team,warnings:report.warnings});
+   if(!['2026-09','2026-10','2026-11','2026-12'].includes(report.month))throw new Error('Data fora da campanha ou dos testes de setembro.');
+   const {rows,skipped}=await matchRegisteredRoutePromoters(report,resolve);
+   entry.skipped=skipped;
+   const keys=new Set();
+   for(const row of rows){
+    const key=JSON.stringify([row.date,row.owner]);
+    if(keys.has(key))throw new Error('O mesmo promotor aparece mais de uma vez neste PDF para a data.');
+    if(seen.has(key))throw new Error('Este PDF repete um promotor e uma data de outro PDF já pronto neste lote. Confira os dois relatórios e reenvie apenas o correto.');
+    keys.add(key);
+   }
+   for(const key of keys)seen.add(key);
+   Object.assign(entry,{state:'ready',rows});
+  }catch(error){entry.error=error.message||'Não foi possível conferir o relatório.';}
+ }
+ return result;
+}
+
+export async function saveRouteBatch(entries,{save,current=()=>true,onProgress=()=>{}}){
+ const ready=entries.filter(x=>x.state==='ready');
+ for(const [index,entry] of ready.entries()){
+  if(!current())break;
+  onProgress(index+1,ready.length);
+  try{
+   for(let offset=0;offset<entry.rows.length;offset+=routeRowsPerWrite){
+    if(!current())return;
+    const rows=entry.rows.slice(offset,offset+routeRowsPerWrite),result=await save(rows);
+    if(result?.count!==rows.length)throw new Error('O servidor não confirmou todos os registros deste envio.');
+    entry.saved+=rows.length;
+   }
+   entry.state='saved';
+  }catch(error){
+   entry.state=entry.saved?'partial':'unconfirmed';
+   entry.error=error.message||'Não foi possível confirmar a gravação.';
+  }
+ }
+}
