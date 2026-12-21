@@ -2,7 +2,7 @@ import {buildMonthlyResult,normaliseWinnerSelections} from './monthly-results.js
 import {attachMonthlyResults} from './monthly-results-ui.js';
 import {routeScore,canCapture,persistenceDue,currentCampaignMonth} from './domain.js';import {compressCapture} from './photo.js?v=20260915-2';
 const $=s=>document.querySelector(s),stages={before:'Antes',execution:'Execução',persistence:'Após 6 dias'};
-export function attachCampaign(getSession){let profile=null,busy=false,promoterView='overview',data={routes:[],conquests:[],nominations:[],winner:null,config:null,names:{}},routeBatch=[],routeVersion=0,target=null,stream=null,evidenceObjectUrl=null;const status=$('#campaign-status');
+export function attachCampaign(getSession){let profile=null,busy=false,promoterView='overview',data={routes:[],conquests:[],nominations:[],winner:null,config:null,names:{}},routeBatch=[],routeVersion=0,routeAdminUid=null,routeOperation=null,target=null,stream=null,evidenceObjectUrl=null;const status=$('#campaign-status');
  const monthlyResults=attachMonthlyResults({getProfile:()=>profile,getSession,getMonth:()=>$('#campaign-month').value});
  function lock(v){busy=v;for(const b of $('#campaign-panel').querySelectorAll('button')){if(v){b.dataset.lockDisabled=String(b.disabled);b.disabled=true;}else if('lockDisabled'in b.dataset){b.disabled=b.dataset.lockDisabled==='true';delete b.dataset.lockDisabled;}}}
  const make=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;},money=value=>Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),winnerSelections=()=>normaliseWinnerSelections(data.winner);
@@ -137,12 +137,16 @@ export function attachCampaign(getSession){let profile=null,busy=false,promoterV
   routeConfirm.disabled=busy||!ready;
   routeConfirm.textContent=ready?`Confirmar importação (${ready} ${ready===1?'PDF':'PDFs'})`:'Confirmar importação';
  }
- routeForm.elements.file.onchange=()=>{routeVersion++;routeBatch=[];renderRouteBatch('');};
+ routeForm.elements.file.onchange=()=>{
+  routeVersion++;routeBatch=[];
+  const count=routeForm.elements.file.files.length;
+  renderRouteBatch(count?`${count} ${count===1?'PDF selecionado.':'PDFs selecionados.'} Clique em Ler e conferir.`:'');
+ };
  routeForm.onsubmit=async e=>{
   e.preventDefault();if(busy||profile?.role!=='admin')return;
   const files=Array.from(routeForm.elements.file.files),version=++routeVersion,uid=profile.uid,session=getSession();
   const current=()=>version===routeVersion&&profile?.role==='admin'&&profile.uid===uid&&getSession()===session;
-  routeBatch=[];renderRouteBatch('Lendo relatórios…');lock(true);routeForm.elements.file.disabled=true;
+  routeBatch=[];renderRouteBatch('Lendo relatórios…');routeOperation='read';lock(true);routeForm.elements.file.disabled=true;
   let message='';
   try{
    const [{readRoutes},{prepareRouteBatch}]=await Promise.all([import('./importers.js'),import('./import-utils.js?v=20261221-route-batch')]);
@@ -152,13 +156,13 @@ export function attachCampaign(getSession){let profile=null,busy=false,promoterV
    routeBatch=entries;const ready=entries.filter(x=>x.state==='ready').length;
    message=ready?`${ready} de ${entries.length} PDFs prontos. Confira abaixo antes de confirmar. Nada foi gravado.`:'Nenhum PDF pronto para importar. Confira os avisos abaixo.';
   }catch(error){if(current())message=error.message||'Não foi possível ler os relatórios.';}
-  finally{routeForm.elements.file.disabled=false;lock(false);if(current())renderRouteBatch(message);}
+  finally{routeOperation=null;routeForm.elements.file.disabled=false;lock(false);if(current())renderRouteBatch(message);}
  };
  routeConfirm.onclick=async()=>{
   if(busy||profile?.role!=='admin'||!routeBatch.some(x=>x.state==='ready'))return;
   const version=routeVersion,uid=profile.uid,session=getSession(),entries=routeBatch;
   const current=()=>version===routeVersion&&profile?.role==='admin'&&profile.uid===uid&&getSession()===session;
-  lock(true);routeForm.elements.file.disabled=true;
+  routeOperation='save';lock(true);routeForm.elements.file.disabled=true;
   let message='',refresh=false;
   try{
    const {saveRouteBatch}=await import('./import-utils.js?v=20261221-route-batch');
@@ -171,7 +175,7 @@ export function attachCampaign(getSession){let profile=null,busy=false,promoterV
    routeForm.reset();
    if(refresh){historyRequest++;historyResult.replaceChildren();}
   }catch(error){if(current())message=error.message||'Não foi possível concluir a importação.';}
-  finally{routeForm.elements.file.disabled=false;lock(false);if(current())renderRouteBatch(message);}
+  finally{routeOperation=null;routeForm.elements.file.disabled=false;lock(false);if(current())renderRouteBatch(message);}
   if(refresh&&current())await load();
  };
  $('#prize-confirm').onclick=async()=>{lock(true);try{await getSession().campaignActions.configurePrizes({month:$('#campaign-month').value});lock(false);await load();status.textContent='Valores oficiais confirmados para o mês.';}catch(x){status.textContent=x.message;lock(false);}};
@@ -179,4 +183,17 @@ export function attachCampaign(getSession){let profile=null,busy=false,promoterV
  $('#campaign-role-actions').onclick=async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.photo){const dialog=$('#evidence-dialog'),image=$('#evidence-image'),evidenceStatus=$('#evidence-status');image.hidden=true;evidenceStatus.hidden=false;evidenceStatus.textContent='Carregando foto…';dialog.showModal();try{b.disabled=true;const [conquestId,stage]=b.dataset.photo.split('|'),photo=await getSession().campaignActions.evidence(conquestId,stage),binary=atob(photo.base64),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);if(evidenceObjectUrl)URL.revokeObjectURL(evidenceObjectUrl);evidenceObjectUrl=URL.createObjectURL(new Blob([bytes],{type:photo.contentType}));image.src=evidenceObjectUrl;await image.decode();image.hidden=false;evidenceStatus.hidden=true;}catch(x){evidenceStatus.textContent=x.message||'Não foi possível abrir a evidência.';}finally{b.disabled=false;}return;}if(b.dataset.nominate){lock(true);try{await getSession().campaignActions.nominate(b.dataset.nominate);lock(false);await load();}catch(x){status.textContent=x.message;lock(false);}}if(b.dataset.capture){const [conquestId,stage]=b.dataset.capture.split('|');target={conquestId,stage};$('#camera-title').textContent=b.textContent==='Substituir foto'?`Substituir foto · ${stages[stage]}`:stages[stage];$('#camera-dialog').showModal();try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});$('#camera-video').srcObject=stream;await $('#camera-video').play();$('#camera-snap').disabled=false;}catch{$('#camera-dialog').close();status.textContent='Câmera indisponível ou sem permissão.';}}};
  $('#evidence-dialog').onclose=()=>{if(evidenceObjectUrl)URL.revokeObjectURL(evidenceObjectUrl);evidenceObjectUrl=null;$('#evidence-image').removeAttribute('src');};
  $('#camera-dialog').onclose=()=>{stream?.getTracks().forEach(t=>t.stop());stream=null;target=null;$('#camera-snap').disabled=true;$('#camera-status').textContent='Posicione a câmera e confirme a captura.';};$('#camera-snap').onclick=async()=>{if(!target)return;const t={...target},cameraStatus=$('#camera-status');$('#camera-snap').disabled=true;try{cameraStatus.textContent='Comprimindo a foto…';const blob=await compressCapture($('#camera-video'),['PDV NOTA 10 · EVIDÊNCIA',`${new Date().toLocaleString('pt-BR')} · ${stages[t.stage]}`]);cameraStatus.textContent='Enviando e confirmando a evidência…';await getSession().campaignActions.uploadEvidence({...t,blob});cameraStatus.textContent='Foto confirmada.';$('#camera-dialog').close();await load();status.textContent='Foto registrada com sucesso.';}catch(x){const message=x.message||'Não foi possível enviar a foto.';cameraStatus.textContent=message;status.textContent=message;$('#camera-snap').disabled=false;}};
- return {isBusy:()=>busy||monthlyResults.isBusy(),setState(s){const next=s.status==='ready'?s.profile:null;if(profile?.uid!==next?.uid||profile?.role!==next?.role){routeVersion++;routeBatch=[];routeForm.reset();renderRouteBatch('');}profile=next;monthlyResults.setProfile();$('#campaign-panel').hidden=!profile;$('#route-admin').hidden=profile?.role!=='admin';$('#prize-admin').hidden=profile?.role!=='admin';$('#conquest-create').hidden=profile?.role!=='promoter';$('#campaign-month').disabled=profile?.role==='promoter';if(profile?.role==='promoter'){const month=currentCampaignMonth();if([...$('#campaign-month').options].some(o=>o.value===month))$('#campaign-month').value=month;}if(profile)load();}};}
+ return {isBusy:()=>busy||monthlyResults.isBusy(),setState(s){const next=s.status==='ready'?s.profile:null;
+ // Tab/document visibility can trigger a temporary profile check while the file picker closes.
+ // Keep the draft only across that transient state, not after logout, role or account changes.
+ if(s.status==='checking'){
+  if(routeOperation){
+   routeVersion++;routeBatch=[];
+   renderRouteBatch(routeOperation==='save'?'A sessão foi reconferida durante a gravação. Consulte as datas importadas antes de tentar novamente.':'A sessão foi reconferida durante a leitura. Clique em Ler e conferir novamente.');
+  }
+ }else{
+  const nextAdmin=next?.role==='admin'?next.uid:null;
+  if(routeAdminUid!==nextAdmin){routeVersion++;routeBatch=[];routeForm.reset();renderRouteBatch('');}
+  routeAdminUid=nextAdmin;
+ }
+ profile=next;monthlyResults.setProfile();$('#campaign-panel').hidden=!profile;$('#route-admin').hidden=profile?.role!=='admin';$('#prize-admin').hidden=profile?.role!=='admin';$('#conquest-create').hidden=profile?.role!=='promoter';$('#campaign-month').disabled=profile?.role==='promoter';if(profile?.role==='promoter'){const month=currentCampaignMonth();if([...$('#campaign-month').options].some(o=>o.value===month))$('#campaign-month').value=month;}if(profile)load();}};}
